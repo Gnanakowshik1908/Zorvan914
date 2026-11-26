@@ -1,6 +1,7 @@
+import hmac
 import os
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Header, HTTPException, Request, Response
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
     Application,
@@ -13,6 +14,7 @@ from telegram.ext import (
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 WEBHOOK_URL = os.environ["RENDER_EXTERNAL_URL"]
+WEBHOOK_SECRET = os.environ["WEBHOOK_SECRET"]
 
 ptb = Application.builder().token(BOT_TOKEN).updater(None).build()
 
@@ -51,7 +53,10 @@ ptb.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    await ptb.bot.set_webhook(url=f"{WEBHOOK_URL}/webhook")
+    await ptb.bot.set_webhook(
+        url=f"{WEBHOOK_URL}/webhook",
+        secret_token=WEBHOOK_SECRET,
+    )
     async with ptb:
         await ptb.start()
         yield
@@ -60,7 +65,15 @@ async def lifespan(_: FastAPI):
 app = FastAPI(lifespan=lifespan)
 
 @app.post("/webhook")
-async def process_update(request: Request):
+async def process_update(
+    request: Request,
+    x_telegram_bot_api_secret_token: str | None = Header(default=None),
+):
+    if not x_telegram_bot_api_secret_token or not hmac.compare_digest(
+        x_telegram_bot_api_secret_token, WEBHOOK_SECRET
+    ):
+        raise HTTPException(status_code=403, detail="Forbidden")
+
     req = await request.json()
     update = Update.de_json(req, ptb.bot)
     await ptb.process_update(update)
